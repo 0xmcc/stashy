@@ -108,7 +108,7 @@ export default function SemanticSearch({
       const contextItems = selectedItems.length ? selectedItems : results;
 
       if (!contextItems || contextItems.length === 0) {
-        throw new Error("retrievedItems is required and cannot be empty");
+        throw new Error("Please search or select at least one item before chatting.");
       }
 
       const response = await fetch("/api/chat", {
@@ -265,14 +265,15 @@ export default function SemanticSearch({
           <input
             value={chatInput}
             onChange={(event) => setChatInput(event.target.value)}
-            placeholder="ask a question or request a draft..."
-            className="w-full rounded-full border border-[rgb(47,51,54)] bg-black px-4 py-2 text-sm text-white placeholder:text-[rgb(113,118,123)] focus:border-[rgb(29,155,240)] focus:outline-none"
+            placeholder={hasResults ? "ask a question or request a draft..." : "Search first to chat..."}
+            disabled={chatLoading || !hasResults}
+            className="w-full rounded-full border border-[rgb(47,51,54)] bg-black px-4 py-2 text-sm text-white placeholder:text-[rgb(113,118,123)] disabled:opacity-50 disabled:cursor-not-allowed focus:border-[rgb(29,155,240)] focus:outline-none"
           />
           <button
             type="submit"
             aria-label="Send message"
-            disabled={chatLoading || !chatInput.trim()}
-            className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black disabled:opacity-60"
+            disabled={chatLoading || !hasResults || !chatInput.trim()}
+            className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {chatLoading ? "Sending..." : "Send"}
           </button>

@@ -30,6 +30,7 @@ This file defines all project rules, coding standards, workflow guidelines, refe
 *   Article Extraction: @mozilla/readability
 *   HTML Parsing: jsdom
 *   End-to-end Testing: Playwright
+*   Environment Variables: dotenv
 
 ## PROJECT-SPECIFIC STANDARDS
 *   **Data Fetching:** Use server-side data fetching where possible for improved performance and SEO.

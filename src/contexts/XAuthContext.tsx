@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 interface XAuthContextValue {
   isConnected: boolean;
@@ -20,8 +20,11 @@ export function XAuthProvider({ children }: { children: React.ReactNode }) {
   const [isConnected, setIsConnected] = useState(false);
   const [xHandle, setXHandle] = useState<string | null>(null);
   const [isChecking, setIsChecking] = useState(true);
+  const latestCheckIdRef = useRef(0);
 
   const checkStatus = useCallback(async () => {
+    const checkId = latestCheckIdRef.current + 1;
+    latestCheckIdRef.current = checkId;
     setIsChecking(true);
     try {
       const response = await fetch("/api/auth/twitter/status", {
@@ -29,8 +32,10 @@ export function XAuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (!response.ok) {
-        setIsConnected(false);
-        setXHandle(null);
+        if (latestCheckIdRef.current === checkId) {
+          setIsConnected(false);
+          setXHandle(null);
+        }
         return;
       }
 
@@ -39,14 +44,20 @@ export function XAuthProvider({ children }: { children: React.ReactNode }) {
         handle: string | null;
       };
 
-      setIsConnected(Boolean(payload.connected));
-      setXHandle(payload.handle || null);
+      if (latestCheckIdRef.current === checkId) {
+        setIsConnected(Boolean(payload.connected));
+        setXHandle(payload.handle || null);
+      }
     } catch (error) {
       console.error("Failed to check X auth status:", error);
-      setIsConnected(false);
-      setXHandle(null);
+      if (latestCheckIdRef.current === checkId) {
+        setIsConnected(false);
+        setXHandle(null);
+      }
     } finally {
-      setIsChecking(false);
+      if (latestCheckIdRef.current === checkId) {
+        setIsChecking(false);
+      }
     }
   }, []);
 

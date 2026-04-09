@@ -106,6 +106,7 @@ export async function POST(request: NextRequest) {
     const checkpoint = isFullSync ? null : checkpointRow?.newest_tweet_id ?? null;
     let paginationToken: string | undefined;
     let firstTweetId: string | null = null;
+    const syncStartedAt = new Date().toISOString();
     let pageCount = 0;
     let fetchedCount = 0;
     let persistedCount = 0;
@@ -150,7 +151,10 @@ export async function POST(request: NextRequest) {
         firstTweetId = tweets[0]?.tweet_id ?? null;
       }
 
-      const persistence = await persistBookmarksForOwnerWithClient(supabase, userId, tweets);
+      const persistence = await persistBookmarksForOwnerWithClient(supabase, userId, tweets, {
+        syncStartedAt,
+        startIndex: fetchedCount,
+      });
 
       fetchedCount += tweets.length;
       persistedCount += persistence.membership_inserted;

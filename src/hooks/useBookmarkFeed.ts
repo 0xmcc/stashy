@@ -57,6 +57,7 @@ export interface UseBookmarkFeedReturn {
   isChecking: boolean;
   loadMore: () => void;
   refreshBookmarks: () => Promise<void>;
+  refreshAllBookmarks: () => Promise<void>;
 }
 
 export function useBookmarkFeed(): UseBookmarkFeedReturn {
@@ -146,21 +147,26 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
     loadBookmarkTweets(cursor, true);
   }, [loading, hasMore, isConnected, cursor, loadBookmarkTweets]);
 
-  const refreshBookmarks = useCallback(async () => {
+  const syncBookmarks = useCallback(async (fullSync: boolean) => {
     if (!isConnected) return;
     setCursor(null);
     setHasMore(true);
     setInitialLoading(true);
     setBookmarkSyncStatus({
       state: "syncing",
-      summary: "Syncing all bookmarks from X and reconciling with the database...",
+      summary: fullSync
+        ? "Syncing all bookmarks from X and reconciling with the database..."
+        : "Syncing bookmarks from X since the last checkpoint...",
       updatedAt: new Date().toISOString(),
     });
     try {
-      const syncResponse = await fetch("/api/twitter/bookmarks/sync?full=1", {
-        method: "POST",
-        cache: "no-store",
-      });
+      const syncResponse = await fetch(
+        fullSync ? "/api/twitter/bookmarks/sync?full=1" : "/api/twitter/bookmarks/sync",
+        {
+          method: "POST",
+          cache: "no-store",
+        }
+      );
       const payload = (await syncResponse.json()) as
         | BookmarkSyncSuccessPayload
         | BookmarkSyncErrorPayload;
@@ -209,6 +215,14 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
     await loadBookmarkTweets(null, false);
   }, [isConnected, loadBookmarkTweets, checkStatus, formatCount]);
 
+  const refreshBookmarks = useCallback(async () => {
+    await syncBookmarks(false);
+  }, [syncBookmarks]);
+
+  const refreshAllBookmarks = useCallback(async () => {
+    await syncBookmarks(true);
+  }, [syncBookmarks]);
+
   return {
     tweets,
     loading,
@@ -221,5 +235,6 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
     isChecking,
     loadMore,
     refreshBookmarks,
+    refreshAllBookmarks,
   };
 }

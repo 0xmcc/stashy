@@ -76,6 +76,7 @@ export interface CollectionTweet {
   tags: string[];
   notes: string | null;
   added_at: string;
+  bookmark_order: string;
 }
 
 export interface MediaItem {

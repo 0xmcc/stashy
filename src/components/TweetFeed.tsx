@@ -57,6 +57,21 @@ function formatTotalSyncedLabel(totalSyncedCount: number | null): string | null 
   return `Total synced: ${new Intl.NumberFormat().format(totalSyncedCount)} bookmarks`;
 }
 
+function formatHistoricalImportNote(
+  inspectedCount: number | undefined,
+  totalSyncedCount: number | null
+): string | null {
+  if (
+    typeof inspectedCount !== "number" ||
+    typeof totalSyncedCount !== "number" ||
+    totalSyncedCount <= inspectedCount
+  ) {
+    return null;
+  }
+
+  return `X returned ${new Intl.NumberFormat().format(inspectedCount)} current bookmarks on this sync, while Stashy still has ${new Intl.NumberFormat().format(totalSyncedCount)} historically imported bookmarks.`;
+}
+
 export default function TweetFeed({
   cardComponent,
   dataSource = "stash",
@@ -85,6 +100,8 @@ export default function TweetFeed({
   const setSelectedTags = feed.source === "stash" ? feed.setSelectedTags : undefined;
   const availableTags = feed.source === "stash" ? feed.availableTags : [];
   const refreshBookmarks = feed.source === "bookmarks" ? feed.refreshBookmarks : undefined;
+  const refreshAllBookmarks =
+    feed.source === "bookmarks" ? feed.refreshAllBookmarks : undefined;
   const lastSyncedAt = feed.source === "bookmarks" ? feed.lastSyncedAt : null;
   const totalSyncedCount = feed.source === "bookmarks" ? feed.totalSyncedCount : null;
   const bookmarkSyncStatus = feed.source === "bookmarks" ? feed.bookmarkSyncStatus : null;
@@ -93,6 +110,10 @@ export default function TweetFeed({
   const lastSyncedLabel = formatLastSyncedLabel(lastSyncedAt);
   const lastSyncedTitle = formatLastSyncedTitle(lastSyncedAt);
   const totalSyncedLabel = formatTotalSyncedLabel(totalSyncedCount);
+  const historicalImportNote = formatHistoricalImportNote(
+    bookmarkSyncStatus?.inspectedCount,
+    totalSyncedCount
+  );
 
   const handleExportJSON = useCallback(() => {
     const json = JSON.stringify(tweets, null, 2);
@@ -200,7 +221,7 @@ export default function TweetFeed({
 
       {feed.source === "bookmarks" && isConnected && refreshBookmarks && (
         <div className="border-b border-[rgb(47,51,54)] px-4 py-2">
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => {
@@ -208,6 +229,19 @@ export default function TweetFeed({
               }}
               disabled={loading || initialLoading}
               className="inline-flex items-center gap-2 rounded-full border border-[rgb(47,51,54)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[rgb(8,10,13)] disabled:opacity-50"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              Sync Bookmarks
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshAllBookmarks?.();
+              }}
+              disabled={loading || initialLoading}
+              className="inline-flex items-center gap-2 rounded-full border border-[rgb(47,51,54)] bg-[rgb(22,24,28)] px-3 py-1.5 text-xs font-semibold text-[rgb(113,118,123)] transition-colors hover:border-[rgb(113,118,123)] hover:text-white disabled:opacity-50"
             >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -242,6 +276,7 @@ export default function TweetFeed({
                     {bookmarkSyncStatus.failedCount ?? 0}
                   </p>
                 )}
+              {historicalImportNote && <p className="mt-1">{historicalImportNote}</p>}
               {bookmarkSyncStatus.canonicalUpserted !== undefined && (
                 <p className="mt-1">canonical={bookmarkSyncStatus.canonicalUpserted}</p>
               )}

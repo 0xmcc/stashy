@@ -20,11 +20,17 @@ create table if not exists public.collection_tweets (
   tags text[] not null default '{}',
   notes text,
   added_at timestamptz not null default timezone('utc', now()),
+  bookmark_order bigint not null default (
+    (extract(epoch from timezone('utc', now())) * 1000000)::bigint
+  ),
   primary key (collection_id, tweet_id)
 );
 
 create index if not exists collection_tweets_tweet_idx
   on public.collection_tweets (tweet_id);
+
+create index if not exists collection_tweets_collection_bookmark_order_idx
+  on public.collection_tweets (collection_id, bookmark_order desc);
 
 alter table public.collections enable row level security;
 alter table public.collection_tweets enable row level security;

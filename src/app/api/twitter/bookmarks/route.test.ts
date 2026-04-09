@@ -518,7 +518,7 @@ describe("/api/twitter/bookmarks", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns cached bookmarks in reverse chronological order by tweet timestamp", async () => {
+  it("returns cached bookmarks in preserved bookmark order instead of tweet timestamp order", async () => {
     process.env.SUPABASE_URL = "https://example.supabase.co";
     process.env.SUPABASE_SERVICE_KEY = "service-role-key";
 
@@ -618,8 +618,8 @@ describe("/api/twitter/bookmarks", () => {
 
     expect(response.status).toBe(200);
     expect(payload.tweets.map((tweet: { tweet_id: string }) => tweet.tweet_id)).toEqual([
-      "tweet-newer",
       "tweet-older",
+      "tweet-newer",
     ]);
     expect(fetchMock).not.toHaveBeenCalled();
   });

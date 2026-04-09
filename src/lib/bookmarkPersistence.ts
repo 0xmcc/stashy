@@ -12,6 +12,11 @@ export interface BookmarkPersistenceResult {
   used_legacy_owner_column: boolean;
 }
 
+export interface BookmarkPersistenceOptions {
+  syncStartedAt?: string | Date;
+  startIndex?: number;
+}
+
 export function buildCanonicalTweetRow(tweet: Tweet): Record<string, unknown> {
   return {
     tweet_id: tweet.tweet_id,
@@ -60,10 +65,26 @@ function errorToString(error: unknown): string {
   return String(error);
 }
 
+function toBookmarkOrder(syncStartedAt: string | Date | undefined, absoluteIndex: number): string {
+  const baseDate =
+    syncStartedAt instanceof Date
+      ? syncStartedAt
+      : typeof syncStartedAt === "string"
+        ? new Date(syncStartedAt)
+        : new Date();
+  const baseMs = baseDate.getTime();
+  if (Number.isNaN(baseMs)) {
+    throw new Error("Invalid syncStartedAt value for bookmark ordering");
+  }
+
+  return (BigInt(baseMs) * 1_000_000n - BigInt(absoluteIndex)).toString();
+}
+
 export async function persistBookmarksForOwnerWithClient(
   supabase: SupabaseClient,
   ownerUserId: string,
-  tweets: Tweet[]
+  tweets: Tweet[],
+  options: BookmarkPersistenceOptions = {}
 ): Promise<BookmarkPersistenceResult> {
   if (!tweets.length) {
     return {
@@ -125,16 +146,18 @@ export async function persistBookmarksForOwnerWithClient(
       .filter((tweetId): tweetId is string => typeof tweetId === "string")
   );
 
-  const memberRows = uniqueTweets.map((tweet) => ({
+  const startIndex = options.startIndex ?? 0;
+  const memberRows = uniqueTweets.map((tweet, index) => ({
     collection_id,
     tweet_id: tweet.tweet_id,
+    bookmark_order: toBookmarkOrder(options.syncStartedAt, startIndex + index),
   }));
 
   const { error: membershipError } = await supabase
     .from("collection_tweets")
     .upsert(memberRows, {
       onConflict: "collection_id,tweet_id",
-      ignoreDuplicates: true,
+      ignoreDuplicates: false,
     });
 
   if (membershipError) {

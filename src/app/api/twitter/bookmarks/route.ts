@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { mapXBookmarksToTweets } from "@/lib/twitter";
 import type { LinkCardData } from "@/lib/supabase";
-import { sortTweetsReverseChronological } from "@/lib/tweetOrder";
 import { dedupeTweetsById } from "@/lib/dedupeTweets";
 import { getServiceSupabase } from "@/lib/serviceSupabase";
 import { ensureTwitterSession, setTwitterSessionCookies } from "@/lib/twitterAuth";
@@ -115,7 +114,7 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
     .from("collection_tweets")
     .select("tweet_id")
     .eq("collection_id", collectionId)
-    .order("added_at", { ascending: false })
+    .order("bookmark_order", { ascending: false })
     .range(offset, end);
 
   if (membershipError || !membershipRows?.length) {
@@ -155,11 +154,9 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
   );
 
   const tweets = dedupeTweetsById(
-    sortTweetsReverseChronological(
-      orderedIds
-        .map((tweetId) => byId.get(tweetId))
-        .filter((tweet): tweet is Record<string, unknown> => Boolean(tweet))
-    )
+    orderedIds
+      .map((tweetId) => byId.get(tweetId))
+      .filter((tweet): tweet is Record<string, unknown> => Boolean(tweet))
   );
 
   return {

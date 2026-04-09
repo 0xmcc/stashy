@@ -44,6 +44,7 @@ vi.mock("../hooks/useTweetFeed", () => ({
     availableTags: [],
     loadMore: vi.fn(),
     refreshBookmarks: vi.fn(),
+    refreshAllBookmarks: vi.fn(),
     lastSyncedAt: "2026-02-27T10:00:00.000Z",
     totalSyncedCount: 42,
     bookmarkSyncStatus: {
@@ -98,6 +99,17 @@ describe("TweetFeed bookmark sync status", () => {
     expect(container.textContent).toContain("collection_id=col-123");
     expect(container.textContent).toContain("Last synced 1h ago");
     expect(container.textContent).toContain("Total synced: 42 bookmarks");
+    expect(container.textContent).toContain("Sync Bookmarks");
     expect(container.textContent).toContain("Sync All Bookmarks");
+  });
+
+  it("explains when X returned fewer current bookmarks than Stashy has historically imported", async () => {
+    await act(async () => {
+      root.render(<TweetFeed dataSource="bookmarks" />);
+    });
+
+    expect(container.textContent).toContain(
+      "X returned 5 current bookmarks on this sync, while Stashy still has 42 historically imported bookmarks."
+    );
   });
 });

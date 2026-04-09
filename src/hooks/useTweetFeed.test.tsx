@@ -37,6 +37,10 @@ function BookmarksHarness() {
     "refreshBookmarks" in feed
       ? (feed as { refreshBookmarks: () => Promise<void> }).refreshBookmarks
       : async () => {};
+  const refreshAllBookmarks =
+    "refreshAllBookmarks" in feed
+      ? (feed as { refreshAllBookmarks: () => Promise<void> }).refreshAllBookmarks
+      : async () => {};
   const bookmarkSyncStatus =
     "bookmarkSyncStatus" in feed
       ? (feed as { bookmarkSyncStatus: { summary: string } | null }).bookmarkSyncStatus
@@ -55,6 +59,14 @@ function BookmarksHarness() {
         }}
       >
         Sync
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void refreshAllBookmarks();
+        }}
+      >
+        Full Sync
       </button>
       <p data-testid="status-summary">{bookmarkSyncStatus?.summary || ""}</p>
       <p data-testid="last-synced">{lastSyncedAt || ""}</p>
@@ -140,10 +152,10 @@ describe("useTweetFeed bookmarks sync", () => {
     root = refs.root;
   });
 
-  it("calls sync endpoint before reloading bookmarks feed", async () => {
+  it("calls incremental sync endpoint before reloading bookmarks feed", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/twitter/bookmarks/sync?full=1") {
+      if (url === "/api/twitter/bookmarks/sync") {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -184,8 +196,73 @@ describe("useTweetFeed bookmarks sync", () => {
     // Ignore initial automatic bookmarks load on mount.
     fetchMock.mockClear();
 
-    const button = container.querySelector("button");
-    expect(button?.textContent).toBe("Sync");
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Sync"
+    );
+    expect(button).not.toBeUndefined();
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/twitter/bookmarks/sync");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/twitter/bookmarks");
+    expect(container.textContent).toContain(
+      "Checked 1 bookmark from X. Added 0 new, skipped 1 repeat, failed 0."
+    );
+
+    helpers.teardown();
+  });
+
+  it("calls full sync endpoint before reloading bookmarks feed", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/twitter/bookmarks/sync?full=1") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            fetched_count: 2,
+            inspected_count: 2,
+            persisted_count: 2,
+            new_count: 2,
+            duplicate_count: 0,
+            failed_count: 0,
+            canonical_upserted: 2,
+            bookmarks_collection_id: "col-1",
+            retried_without_optional_fields: false,
+            used_legacy_owner_column: false,
+            pages_fetched: 1,
+          }),
+        });
+      }
+
+      if (url.startsWith("/api/twitter/bookmarks")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ tweets: [], next_token: null }),
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<BookmarksHarness />);
+    });
+
+    fetchMock.mockClear();
+
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Full Sync"
+    );
+    expect(button).not.toBeUndefined();
 
     await act(async () => {
       button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -195,9 +272,6 @@ describe("useTweetFeed bookmarks sync", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/twitter/bookmarks/sync?full=1");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/twitter/bookmarks");
-    expect(container.textContent).toContain(
-      "Checked 1 bookmark from X. Added 0 new, skipped 1 repeat, failed 0."
-    );
 
     helpers.teardown();
   });
@@ -240,7 +314,7 @@ describe("useTweetFeed bookmarks sync", () => {
   it("shows page count in the sync summary when the sync spans multiple pages", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/twitter/bookmarks/sync?full=1") {
+      if (url === "/api/twitter/bookmarks/sync") {
         return Promise.resolve({
           ok: true,
           status: 200,

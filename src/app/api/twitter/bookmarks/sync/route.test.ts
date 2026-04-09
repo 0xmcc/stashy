@@ -200,6 +200,26 @@ describe("/api/twitter/bookmarks/sync", () => {
     expect(String(fetchMock.mock.calls[1]?.[0] ?? "")).toContain("pagination_token=page-2");
     expect(mapXBookmarksToTweetsMock).toHaveBeenCalledTimes(2);
     expect(persistBookmarksForOwnerWithClientMock).toHaveBeenCalledTimes(2);
+    expect(persistBookmarksForOwnerWithClientMock).toHaveBeenNthCalledWith(
+      1,
+      checkpointSupabase.supabase,
+      "123",
+      [makeMappedTweet("tweet-3"), makeMappedTweet("tweet-2")],
+      expect.objectContaining({
+        startIndex: 0,
+        syncStartedAt: expect.any(String),
+      })
+    );
+    expect(persistBookmarksForOwnerWithClientMock).toHaveBeenNthCalledWith(
+      2,
+      checkpointSupabase.supabase,
+      "123",
+      [makeMappedTweet("tweet-1")],
+      expect.objectContaining({
+        startIndex: 2,
+        syncStartedAt: expect.any(String),
+      })
+    );
     expect(payload).toMatchObject({
       status: "ok",
       fetched_count: 3,

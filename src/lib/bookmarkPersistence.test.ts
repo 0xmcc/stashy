@@ -163,13 +163,14 @@ describe("persistBookmarksForOwnerWithClient", () => {
     });
 
     expect((membershipCall?.rows as unknown[]).length).toBe(1);
-    expect((membershipCall?.rows as Array<Record<string, string>>)[0]).toEqual({
+    expect((membershipCall?.rows as Array<Record<string, unknown>>)[0]).toEqual({
       collection_id: "col-1",
       tweet_id: "111",
+      bookmark_order: expect.any(String),
     });
     expect(membershipCall?.options).toEqual({
       onConflict: "collection_id,tweet_id",
-      ignoreDuplicates: true,
+      ignoreDuplicates: false,
     });
     expect(result.used_legacy_owner_column).toBe(false);
   });
@@ -305,5 +306,41 @@ describe("persistBookmarksForOwnerWithClient", () => {
     expect(result.membership_upserted).toBe(2);
     expect(result.membership_inserted).toBe(1);
     expect(result.membership_duplicates).toBe(1);
+  });
+
+  it("persists explicit bookmark order metadata that preserves the X bookmark sequence", async () => {
+    const { supabase, calls } = createSupabaseMock();
+    const syncStartedAt = "2026-04-09T10:00:00.000Z";
+    const baseOrder = BigInt(new Date(syncStartedAt).getTime()) * 1_000_000n;
+
+    await persistBookmarksForOwnerWithClient(
+      supabase,
+      "x-user-1",
+      [createTweet("111"), createTweet("222"), createTweet("333")],
+      {
+        syncStartedAt,
+        startIndex: 5,
+      }
+    );
+
+    const membershipCall = calls.find((call) => call.table === "collection_tweets");
+    expect(membershipCall).toBeDefined();
+    expect(membershipCall?.rows).toEqual([
+      {
+        collection_id: "col-1",
+        tweet_id: "111",
+        bookmark_order: (baseOrder - 5n).toString(),
+      },
+      {
+        collection_id: "col-1",
+        tweet_id: "222",
+        bookmark_order: (baseOrder - 6n).toString(),
+      },
+      {
+        collection_id: "col-1",
+        tweet_id: "333",
+        bookmark_order: (baseOrder - 7n).toString(),
+      },
+    ]);
   });
 });

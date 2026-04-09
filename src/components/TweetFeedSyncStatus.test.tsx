@@ -6,6 +6,8 @@ import { createRoot } from "react-dom/client";
 import TweetFeed from "./TweetFeed";
 import type { Tweet } from "../lib/supabase";
 
+vi.useFakeTimers();
+
 vi.mock("../hooks/useTweetFeed", () => ({
   useTweetFeed: () => ({
     source: "bookmarks",
@@ -42,11 +44,15 @@ vi.mock("../hooks/useTweetFeed", () => ({
     availableTags: [],
     loadMore: vi.fn(),
     refreshBookmarks: vi.fn(),
+    lastSyncedAt: "2026-02-27T10:00:00.000Z",
+    totalSyncedCount: 42,
     bookmarkSyncStatus: {
       state: "success",
-      summary: "Synced 5 from X. Persisted 5 collection entries.",
-      fetchedCount: 5,
-      persistedCount: 5,
+      summary: "Checked 5 bookmarks from X. Added 2 new, skipped 3 repeats, failed 0.",
+      inspectedCount: 5,
+      newCount: 2,
+      duplicateCount: 3,
+      failedCount: 0,
       canonicalUpserted: 5,
       bookmarksCollectionId: "col-123",
       retriedWithoutOptionalFields: true,
@@ -63,6 +69,7 @@ describe("TweetFeed bookmark sync status", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.setSystemTime(new Date("2026-02-27T11:00:00.000Z"));
     (globalThis as { React?: typeof React }).React = React;
     class IntersectionObserverMock {
       observe() {}
@@ -80,11 +87,17 @@ describe("TweetFeed bookmark sync status", () => {
       root.render(<TweetFeed dataSource="bookmarks" />);
     });
 
-    expect(container.textContent).toContain("Synced 5 from X. Persisted 5 collection entries.");
-    expect(container.textContent).toContain("fetched=5");
-    expect(container.textContent).toContain("persisted=5");
-    expect(container.textContent).toContain("canonical=5");
+    expect(container.textContent).toContain(
+      "Checked 5 bookmarks from X. Added 2 new, skipped 3 repeats, failed 0."
+    );
+    expect(container.textContent).toContain("Checked: 5");
+    expect(container.textContent).toContain("New: 2");
+    expect(container.textContent).toContain("Repeats: 3");
+    expect(container.textContent).toContain("Failed: 0");
     expect(container.textContent).toContain("retry_without_optional_fields=true");
     expect(container.textContent).toContain("collection_id=col-123");
+    expect(container.textContent).toContain("Last synced 1h ago");
+    expect(container.textContent).toContain("Total synced: 42 bookmarks");
+    expect(container.textContent).toContain("Sync All Bookmarks");
   });
 });

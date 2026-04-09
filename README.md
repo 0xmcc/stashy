@@ -16,6 +16,14 @@ Your personal tweet stash. Save tweets from X/Twitter, browse them beautifully.
 - **Auth**: Clerk (optional)
 - **Payments**: Stripe (optional)
 
+## X Bookmarks Sync Semantics
+
+- Stashy treats X bookmarks as an **import source**, not a live mirror.
+- Sync only imports bookmarks that currently exist on X and are newer than the last checkpoint.
+- If a bookmark is later removed on X, Stashy does **not** delete the previously imported row from Supabase.
+- As a result, the total bookmarks stored in Stashy may be higher than the current bookmark count shown on X.
+- Sync status counts describe how many bookmarks were fetched and processed during that import run; they are **not** the canonical total bookmark count for the account.
+
 ## Getting Started
 
 ```bash

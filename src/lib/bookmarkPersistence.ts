@@ -5,6 +5,8 @@ import { upsertBookmarksCollection } from "./collectionsQuery";
 export interface BookmarkPersistenceResult {
   canonical_upserted: number;
   membership_upserted: number;
+  membership_inserted: number;
+  membership_duplicates: number;
   bookmarks_collection_id: string;
   retried_without_optional_fields: boolean;
   used_legacy_owner_column: boolean;
@@ -67,6 +69,8 @@ export async function persistBookmarksForOwnerWithClient(
     return {
       canonical_upserted: 0,
       membership_upserted: 0,
+      membership_inserted: 0,
+      membership_duplicates: 0,
       bookmarks_collection_id: "",
       retried_without_optional_fields: false,
       used_legacy_owner_column: false,
@@ -103,6 +107,24 @@ export async function persistBookmarksForOwnerWithClient(
   const { collection_id, used_legacy_owner_column: usedLegacyOwnerColumn } =
     await upsertBookmarksCollection(supabase, ownerUserId);
 
+  const uniqueTweetIds = uniqueTweets.map((tweet) => tweet.tweet_id);
+  const { data: existingMembershipRows, error: existingMembershipError } = await supabase
+    .from("collection_tweets")
+    .select("tweet_id")
+    .eq("collection_id", collection_id)
+    .in("tweet_id", uniqueTweetIds);
+
+  if (existingMembershipError) {
+    const details = errorToString(existingMembershipError);
+    throw new Error(`Failed to read existing collection membership: ${details}`);
+  }
+
+  const existingMembershipIds = new Set(
+    (existingMembershipRows ?? [])
+      .map((row) => row.tweet_id)
+      .filter((tweetId): tweetId is string => typeof tweetId === "string")
+  );
+
   const memberRows = uniqueTweets.map((tweet) => ({
     collection_id,
     tweet_id: tweet.tweet_id,
@@ -123,6 +145,8 @@ export async function persistBookmarksForOwnerWithClient(
   return {
     canonical_upserted: uniqueTweets.length,
     membership_upserted: memberRows.length,
+    membership_inserted: memberRows.length - existingMembershipIds.size,
+    membership_duplicates: existingMembershipIds.size,
     bookmarks_collection_id: collection_id,
     retried_without_optional_fields: retriedWithoutOptionalFields,
     used_legacy_owner_column: usedLegacyOwnerColumn,

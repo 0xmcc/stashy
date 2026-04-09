@@ -41,6 +41,10 @@ function BookmarksHarness() {
     "bookmarkSyncStatus" in feed
       ? (feed as { bookmarkSyncStatus: { summary: string } | null }).bookmarkSyncStatus
       : null;
+  const lastSyncedAt =
+    "lastSyncedAt" in feed ? (feed as { lastSyncedAt: string | null }).lastSyncedAt : null;
+  const totalSyncedCount =
+    "totalSyncedCount" in feed ? (feed as { totalSyncedCount: number | null }).totalSyncedCount : null;
 
   return (
     <div>
@@ -53,6 +57,8 @@ function BookmarksHarness() {
         Sync
       </button>
       <p data-testid="status-summary">{bookmarkSyncStatus?.summary || ""}</p>
+      <p data-testid="last-synced">{lastSyncedAt || ""}</p>
+      <p data-testid="total-synced">{totalSyncedCount ?? ""}</p>
     </div>
   );
 }
@@ -137,14 +143,18 @@ describe("useTweetFeed bookmarks sync", () => {
   it("calls sync endpoint before reloading bookmarks feed", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/twitter/bookmarks/sync") {
+      if (url === "/api/twitter/bookmarks/sync?full=1") {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: async () => ({
             status: "ok",
             fetched_count: 1,
-            persisted_count: 1,
+            inspected_count: 1,
+            persisted_count: 0,
+            new_count: 0,
+            duplicate_count: 1,
+            failed_count: 0,
             canonical_upserted: 1,
             bookmarks_collection_id: "col-1",
             retried_without_optional_fields: false,
@@ -182,10 +192,47 @@ describe("useTweetFeed bookmarks sync", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/twitter/bookmarks/sync");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/twitter/bookmarks/sync?full=1");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/twitter/bookmarks");
-    expect(container.textContent).toContain("Synced 1 from X. Persisted 1 collection entries.");
+    expect(container.textContent).toContain(
+      "Checked 1 bookmark from X. Added 0 new, skipped 1 repeat, failed 0."
+    );
+
+    helpers.teardown();
+  });
+
+  it("captures bookmark cache metadata from the cached bookmarks payload on mount", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/twitter/bookmarks")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tweets: [],
+            next_token: null,
+            last_synced_at: "2026-02-27T10:00:00.000Z",
+            total_count: 42,
+          }),
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<BookmarksHarness />);
+    });
+
+    expect(
+      container.querySelector('[data-testid="last-synced"]')?.textContent
+    ).toBe("2026-02-27T10:00:00.000Z");
+    expect(
+      container.querySelector('[data-testid="total-synced"]')?.textContent
+    ).toBe("42");
 
     helpers.teardown();
   });
@@ -193,14 +240,18 @@ describe("useTweetFeed bookmarks sync", () => {
   it("shows page count in the sync summary when the sync spans multiple pages", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/twitter/bookmarks/sync") {
+      if (url === "/api/twitter/bookmarks/sync?full=1") {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: async () => ({
             status: "ok",
             fetched_count: 150,
-            persisted_count: 150,
+            inspected_count: 150,
+            persisted_count: 25,
+            new_count: 25,
+            duplicate_count: 125,
+            failed_count: 0,
             canonical_upserted: 150,
             bookmarks_collection_id: "col-1",
             retried_without_optional_fields: false,
@@ -237,7 +288,7 @@ describe("useTweetFeed bookmarks sync", () => {
     });
 
     expect(container.textContent).toContain(
-      "Synced 150 bookmarks (2 pages). Persisted 150 entries."
+      "Checked 150 bookmarks from X across 2 pages. Added 25 new, skipped 125 repeats, failed 0."
     );
 
     helpers.teardown();

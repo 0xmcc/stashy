@@ -13,6 +13,7 @@ interface MockSupabaseOptions {
   tweetsErrors?: Array<unknown | null>;
   collectionResults?: Array<{ data: { id: string } | null; error: unknown | null }>;
   membershipError?: unknown | null;
+  existingMembershipTweetIds?: string[];
 }
 
 function createTweet(tweetId: string, overrides: Partial<Tweet> = {}): Tweet {
@@ -52,12 +53,46 @@ function createSupabaseMock(options: MockSupabaseOptions = {}) {
   const tweetsErrors = options.tweetsErrors ?? [null];
   const collectionResults = options.collectionResults ?? [{ data: { id: "col-1" }, error: null }];
   const membershipError = options.membershipError ?? null;
+  const existingMembershipTweetIds = new Set(options.existingMembershipTweetIds ?? []);
   let tweetsAttempt = 0;
   let collectionAttempt = 0;
 
   const supabase = {
     from(table: string) {
       return {
+        select(columns?: string) {
+          if (table === "collection_tweets" && columns === "tweet_id") {
+            return {
+              eq(_column: string, collectionId: string) {
+                return {
+                  in(_tweetColumn: string, tweetIds: string[]) {
+                    return Promise.resolve({
+                      data:
+                        collectionId === "col-1" ||
+                        collectionId === "col-legacy" ||
+                        collectionId === "col-empty-error-fallback"
+                          ? tweetIds
+                              .filter((tweetId) => existingMembershipTweetIds.has(tweetId))
+                              .map((tweetId) => ({ tweet_id: tweetId }))
+                          : [],
+                      error: null,
+                    });
+                  },
+                };
+              },
+            };
+          }
+
+          return {
+            single() {
+              const result =
+                collectionResults[collectionAttempt] ??
+                collectionResults[collectionResults.length - 1];
+              collectionAttempt += 1;
+              return Promise.resolve(result);
+            },
+          };
+        },
         upsert(rows: unknown, upsertOptions?: Record<string, unknown>) {
           calls.push({ table, rows, options: upsertOptions });
 
@@ -255,5 +290,20 @@ describe("persistBookmarksForOwnerWithClient", () => {
     await expect(
       persistBookmarksForOwnerWithClient(supabase, "x-user-1", [createTweet("666")])
     ).rejects.toThrow("Run supabase/sql/collections.sql");
+  });
+
+  it("reports new and duplicate bookmark membership counts without duplicating existing rows", async () => {
+    const { supabase } = createSupabaseMock({
+      existingMembershipTweetIds: ["111"],
+    });
+
+    const result = await persistBookmarksForOwnerWithClient(supabase, "x-user-1", [
+      createTweet("111"),
+      createTweet("222"),
+    ]);
+
+    expect(result.membership_upserted).toBe(2);
+    expect(result.membership_inserted).toBe(1);
+    expect(result.membership_duplicates).toBe(1);
   });
 });

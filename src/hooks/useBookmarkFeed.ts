@@ -5,12 +5,18 @@ import { useXAuth } from "../contexts/XAuthContext";
 interface BookmarksPayload {
   tweets: Tweet[];
   next_token: string | null;
+  last_synced_at?: string | null;
+  total_count?: number | null;
 }
 
 interface BookmarkSyncSuccessPayload {
   status: "ok";
   fetched_count: number;
+  inspected_count: number;
   persisted_count: number;
+  new_count: number;
+  duplicate_count: number;
+  failed_count: number;
   canonical_upserted: number;
   bookmarks_collection_id: string;
   retried_without_optional_fields: boolean;
@@ -26,8 +32,10 @@ interface BookmarkSyncErrorPayload {
 export interface BookmarkSyncStatus {
   state: "syncing" | "success" | "error";
   summary: string;
-  fetchedCount?: number;
-  persistedCount?: number;
+  inspectedCount?: number;
+  newCount?: number;
+  duplicateCount?: number;
+  failedCount?: number;
   canonicalUpserted?: number;
   bookmarksCollectionId?: string;
   retriedWithoutOptionalFields?: boolean;
@@ -42,6 +50,8 @@ export interface UseBookmarkFeedReturn {
   loading: boolean;
   initialLoading: boolean;
   hasMore: boolean;
+  lastSyncedAt: string | null;
+  totalSyncedCount: number | null;
   bookmarkSyncStatus: BookmarkSyncStatus | null;
   isConnected: boolean;
   isChecking: boolean;
@@ -57,7 +67,13 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [hasMore, setHasMore] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [totalSyncedCount, setTotalSyncedCount] = useState<number | null>(null);
   const [bookmarkSyncStatus, setBookmarkSyncStatus] = useState<BookmarkSyncStatus | null>(null);
+
+  const formatCount = useCallback((count: number, singular: string, plural: string) => {
+    return `${count} ${count === 1 ? singular : plural}`;
+  }, []);
 
   const loadBookmarkTweets = useCallback(
     async (cursorToken: string | null, append: boolean) => {
@@ -80,6 +96,10 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
         }
 
         const payload = (await response.json()) as BookmarksPayload;
+        setLastSyncedAt(payload.last_synced_at ?? null);
+        setTotalSyncedCount(
+          typeof payload.total_count === "number" ? payload.total_count : null
+        );
         setTweets((prev) => (append ? [...prev, ...payload.tweets] : payload.tweets));
         setCursor(payload.next_token || null);
         setHasMore(Boolean(payload.next_token));
@@ -110,6 +130,8 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
 
     if (!isConnected) {
       setHasMore(false);
+      setLastSyncedAt(null);
+      setTotalSyncedCount(null);
       setInitialLoading(false);
       return;
     }
@@ -131,11 +153,11 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
     setInitialLoading(true);
     setBookmarkSyncStatus({
       state: "syncing",
-      summary: "Syncing bookmarks from X and persisting to database...",
+      summary: "Syncing all bookmarks from X and reconciling with the database...",
       updatedAt: new Date().toISOString(),
     });
     try {
-      const syncResponse = await fetch("/api/twitter/bookmarks/sync", {
+      const syncResponse = await fetch("/api/twitter/bookmarks/sync?full=1", {
         method: "POST",
         cache: "no-store",
       });
@@ -157,10 +179,12 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
           state: "success",
           summary:
             success.pages_fetched > 1
-              ? `Synced ${success.fetched_count} bookmarks (${success.pages_fetched} pages). Persisted ${success.persisted_count} entries.`
-              : `Synced ${success.fetched_count} from X. Persisted ${success.persisted_count} collection entries.`,
-          fetchedCount: success.fetched_count,
-          persistedCount: success.persisted_count,
+              ? `Checked ${formatCount(success.inspected_count ?? success.fetched_count, "bookmark", "bookmarks")} from X across ${formatCount(success.pages_fetched, "page", "pages")}. Added ${success.new_count ?? success.persisted_count} new, skipped ${success.duplicate_count ?? 0} ${(success.duplicate_count ?? 0) === 1 ? "repeat" : "repeats"}, failed ${success.failed_count ?? 0}.`
+              : `Checked ${formatCount(success.inspected_count ?? success.fetched_count, "bookmark", "bookmarks")} from X. Added ${success.new_count ?? success.persisted_count} new, skipped ${success.duplicate_count ?? 0} ${(success.duplicate_count ?? 0) === 1 ? "repeat" : "repeats"}, failed ${success.failed_count ?? 0}.`,
+          inspectedCount: success.inspected_count ?? success.fetched_count,
+          newCount: success.new_count ?? success.persisted_count,
+          duplicateCount: success.duplicate_count ?? 0,
+          failedCount: success.failed_count ?? 0,
           canonicalUpserted: success.canonical_upserted,
           bookmarksCollectionId: success.bookmarks_collection_id,
           retriedWithoutOptionalFields: success.retried_without_optional_fields,
@@ -183,13 +207,15 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
       });
     }
     await loadBookmarkTweets(null, false);
-  }, [isConnected, loadBookmarkTweets, checkStatus]);
+  }, [isConnected, loadBookmarkTweets, checkStatus, formatCount]);
 
   return {
     tweets,
     loading,
     initialLoading,
     hasMore,
+    lastSyncedAt,
+    totalSyncedCount,
     bookmarkSyncStatus,
     isConnected,
     isChecking,

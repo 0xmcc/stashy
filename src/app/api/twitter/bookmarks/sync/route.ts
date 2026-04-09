@@ -68,6 +68,9 @@ async function fetchBookmarksFromX(
 }
 
 export async function POST(request: NextRequest) {
+  const isFullSync = ["1", "true"].includes(
+    request.nextUrl.searchParams.get("full")?.toLowerCase() ?? ""
+  );
   const accessTokenCookie = request.cookies.get("x_access_token")?.value;
   const refreshTokenCookie = request.cookies.get("x_refresh_token")?.value;
   const userId = request.cookies.get("x_user_id")?.value;
@@ -100,12 +103,14 @@ export async function POST(request: NextRequest) {
       throw checkpointError;
     }
 
-    const checkpoint = checkpointRow?.newest_tweet_id ?? null;
+    const checkpoint = isFullSync ? null : checkpointRow?.newest_tweet_id ?? null;
     let paginationToken: string | undefined;
     let firstTweetId: string | null = null;
     let pageCount = 0;
     let fetchedCount = 0;
     let persistedCount = 0;
+    let duplicateCount = 0;
+    const failedCount = 0;
     let canonicalUpserted = 0;
     let retriedWithoutOptionalFields = false;
     let usedLegacyOwnerColumn = false;
@@ -148,7 +153,8 @@ export async function POST(request: NextRequest) {
       const persistence = await persistBookmarksForOwnerWithClient(supabase, userId, tweets);
 
       fetchedCount += tweets.length;
-      persistedCount += persistence.membership_upserted;
+      persistedCount += persistence.membership_inserted;
+      duplicateCount += persistence.membership_duplicates;
       canonicalUpserted += persistence.canonical_upserted;
       pageCount += 1;
       retriedWithoutOptionalFields =
@@ -185,7 +191,11 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       status: "ok",
       fetched_count: fetchedCount,
+      inspected_count: fetchedCount,
       persisted_count: persistedCount,
+      new_count: persistedCount,
+      duplicate_count: duplicateCount,
+      failed_count: failedCount,
       canonical_upserted: canonicalUpserted,
       bookmarks_collection_id: bookmarksCollectionId,
       retried_without_optional_fields: retriedWithoutOptionalFields,

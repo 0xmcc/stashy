@@ -9,6 +9,39 @@ vi.mock("@supabase/supabase-js", () => ({
 
 const FUTURE = String(Date.now() + 60_000);
 
+function makeSelectEqMaybeSingleQuery<T>(data: T) {
+  return {
+    select: () => ({
+      eq: () => ({
+        maybeSingle: async () => ({ data, error: null }),
+      }),
+    }),
+  };
+}
+
+function makeCollectionTweetsQuery(tweetIds: string[], count: number = tweetIds.length) {
+  return {
+    select: (_columns?: string, options?: { count?: string; head?: boolean }) => {
+      if (options?.head) {
+        return {
+          eq: async () => ({ count, error: null }),
+        };
+      }
+
+      return {
+        eq: () => ({
+          order: () => ({
+            range: async () => ({
+              data: tweetIds.map((tweetId) => ({ tweet_id: tweetId })),
+              error: null,
+            }),
+          }),
+        }),
+      };
+    },
+  };
+}
+
 function makeRequest(cookieValues: Record<string, string>, cursor?: string): NextRequest {
   const url = new URL("http://localhost:3000/api/twitter/bookmarks");
   if (cursor) {
@@ -105,18 +138,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-1" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-1"]);
       }
 
       if (table === "tweets") {
@@ -152,11 +174,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -223,6 +241,12 @@ describe("/api/twitter/bookmarks", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const fromMock = vi.fn((table: string) => {
+      if (table === "bookmark_sync_checkpoints") {
+        return makeSelectEqMaybeSingleQuery({
+          synced_at: "2026-02-27T10:00:00.000Z",
+        });
+      }
+
       if (table === "collections") {
         return {
           select: () => ({
@@ -239,18 +263,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-1" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-1"], 42);
       }
 
       if (table === "tweets") {
@@ -286,11 +299,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -311,6 +320,109 @@ describe("/api/twitter/bookmarks", () => {
     expect(payload.tweets).toHaveLength(1);
     expect(payload.tweets[0].tweet_id).toBe("tweet-1");
     expect(payload.next_token).toBeNull();
+    expect(payload.last_synced_at).toBe("2026-02-27T10:00:00.000Z");
+    expect(payload.total_count).toBe(42);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a null last_synced_at when bookmark_sync_checkpoints is missing", async () => {
+    process.env.SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "service-role-key";
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fromMock = vi.fn((table: string) => {
+      if (table === "bookmark_sync_checkpoints") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: null,
+                error: {
+                  code: "42P01",
+                  details: null,
+                  hint: null,
+                  message: 'relation "public.bookmark_sync_checkpoints" does not exist',
+                },
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "collections") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: "bookmarks-col" },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "collection_tweets") {
+        return makeCollectionTweetsQuery(["tweet-1"], 1);
+      }
+
+      if (table === "tweets") {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [
+                {
+                  id: 1,
+                  tweet_id: "tweet-1",
+                  tweet_text: "Recovered bookmark",
+                  author_handle: "marko",
+                  author_display_name: "Marko",
+                  author_avatar_url: null,
+                  timestamp: "2026-01-01T00:00:00.000Z",
+                  source_url: "https://x.com/marko/status/1",
+                  media: [],
+                  link_cards: [],
+                  quoted_tweet_id: null,
+                  quoted_tweet: null,
+                  in_reply_to_tweet_id: null,
+                  conversation_id: null,
+                  raw_json: null,
+                  tags: [],
+                  notes: null,
+                  saved_at: null,
+                  created_at: null,
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      }
+
+      return makeSelectEqMaybeSingleQuery(null);
+    });
+
+    createClientMock.mockReturnValue({
+      from: fromMock,
+    });
+
+    const { GET } = await import("./route");
+    const response = await GET(
+      makeRequest({
+        x_access_token: "access-token",
+        x_user_id: "123",
+        x_expires_at: FUTURE,
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.last_synced_at).toBeNull();
+    expect(payload.total_count).toBe(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -338,18 +450,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-1" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-1"]);
       }
 
       if (table === "tweets") {
@@ -385,11 +486,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -445,18 +542,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-older" }, { tweet_id: "tweet-newer" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-older", "tweet-newer"]);
       }
 
       if (table === "tweets") {
@@ -513,11 +599,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -566,22 +648,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [
-                    { tweet_id: "tweet-dup" },
-                    { tweet_id: "tweet-dup" },
-                    { tweet_id: "tweet-unique" },
-                  ],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-dup", "tweet-dup", "tweet-unique"]);
       }
 
       if (table === "tweets") {
@@ -638,11 +705,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -691,18 +754,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-article-1" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-article-1"]);
       }
 
       if (table === "tweets") {
@@ -754,11 +806,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -822,18 +870,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-legacy-1" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-legacy-1"]);
       }
 
       if (table === "tweets") {
@@ -869,11 +906,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({
@@ -927,18 +960,7 @@ describe("/api/twitter/bookmarks", () => {
       }
 
       if (table === "collection_tweets") {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: () => ({
-                range: async () => ({
-                  data: [{ tweet_id: "tweet-legacy-2" }],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return makeCollectionTweetsQuery(["tweet-legacy-2"]);
       }
 
       if (table === "tweets") {
@@ -974,11 +996,7 @@ describe("/api/twitter/bookmarks", () => {
         };
       }
 
-      return {
-        select: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
-        }),
-      };
+      return makeSelectEqMaybeSingleQuery(null);
     });
 
     createClientMock.mockReturnValue({

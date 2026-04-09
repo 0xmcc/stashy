@@ -17,9 +17,17 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: createClientMock,
 }));
 
-function makeRequest(cookieValues: Record<string, string>): NextRequest {
+function makeRequest(
+  cookieValues: Record<string, string>,
+  searchParams?: Record<string, string>
+): NextRequest {
+  const url = new URL("http://localhost:3000/api/twitter/bookmarks/sync");
+  Object.entries(searchParams ?? {}).forEach(([key, value]) => {
+    url.searchParams.set(key, value);
+  });
+
   return {
-    nextUrl: new URL("http://localhost:3000/api/twitter/bookmarks/sync"),
+    nextUrl: url,
     cookies: {
       get(name: string) {
         const value = cookieValues[name];
@@ -158,6 +166,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 2,
         membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -165,6 +175,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 1,
         membership_upserted: 1,
+        membership_inserted: 1,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -192,6 +204,10 @@ describe("/api/twitter/bookmarks/sync", () => {
       status: "ok",
       fetched_count: 3,
       persisted_count: 3,
+      inspected_count: 3,
+      new_count: 3,
+      duplicate_count: 0,
+      failed_count: 0,
       canonical_upserted: 3,
       bookmarks_collection_id: "col-1",
       retried_without_optional_fields: false,
@@ -223,6 +239,8 @@ describe("/api/twitter/bookmarks/sync", () => {
     persistBookmarksForOwnerWithClientMock.mockResolvedValueOnce({
       canonical_upserted: 3,
       membership_upserted: 3,
+      membership_inserted: 3,
+      membership_duplicates: 0,
       bookmarks_collection_id: "col-1",
       retried_without_optional_fields: false,
       used_legacy_owner_column: false,
@@ -274,6 +292,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 2,
         membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -281,6 +301,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 2,
         membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -339,6 +361,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 2,
         membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -346,6 +370,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 2,
         membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -353,6 +379,8 @@ describe("/api/twitter/bookmarks/sync", () => {
       .mockResolvedValueOnce({
         canonical_upserted: 1,
         membership_upserted: 1,
+        membership_inserted: 1,
+        membership_duplicates: 0,
         bookmarks_collection_id: "col-1",
         retried_without_optional_fields: false,
         used_legacy_owner_column: false,
@@ -399,6 +427,8 @@ describe("/api/twitter/bookmarks/sync", () => {
     persistBookmarksForOwnerWithClientMock.mockResolvedValue({
       canonical_upserted: 1,
       membership_upserted: 1,
+      membership_inserted: 1,
+      membership_duplicates: 0,
       bookmarks_collection_id: "col-1",
       retried_without_optional_fields: false,
       used_legacy_owner_column: false,
@@ -461,6 +491,8 @@ describe("/api/twitter/bookmarks/sync", () => {
     persistBookmarksForOwnerWithClientMock.mockResolvedValue({
       canonical_upserted: 1,
       membership_upserted: 1,
+      membership_inserted: 1,
+      membership_duplicates: 0,
       bookmarks_collection_id: "col-1",
       retried_without_optional_fields: false,
       used_legacy_owner_column: false,
@@ -498,5 +530,77 @@ describe("/api/twitter/bookmarks/sync", () => {
     expect(response.cookies.get("x_access_token")?.value).toBe("fresh-access-token");
     expect(response.cookies.get("x_refresh_token")?.value).toBe("fresh-refresh-token");
     expect(response.cookies.get("x_expires_at")?.value).toBeTruthy();
+  });
+
+  it("ignores the checkpoint during a full sync and returns new-versus-repeat counts", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => makeXPage(["tweet-6", "tweet-5"], "page-2"),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => makeXPage(["tweet-4", "tweet-3"]),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    mapXBookmarksToTweetsMock
+      .mockReturnValueOnce([makeMappedTweet("tweet-6"), makeMappedTweet("tweet-5")])
+      .mockReturnValueOnce([makeMappedTweet("tweet-4"), makeMappedTweet("tweet-3")]);
+
+    persistBookmarksForOwnerWithClientMock
+      .mockResolvedValueOnce({
+        canonical_upserted: 2,
+        membership_upserted: 2,
+        membership_inserted: 1,
+        membership_duplicates: 1,
+        bookmarks_collection_id: "col-1",
+        retried_without_optional_fields: false,
+        used_legacy_owner_column: false,
+      })
+      .mockResolvedValueOnce({
+        canonical_upserted: 2,
+        membership_upserted: 2,
+        membership_inserted: 2,
+        membership_duplicates: 0,
+        bookmarks_collection_id: "col-1",
+        retried_without_optional_fields: false,
+        used_legacy_owner_column: false,
+      });
+
+    const checkpointSupabase = createCheckpointSupabaseMock("tweet-5");
+    createClientMock.mockReturnValue(checkpointSupabase.supabase);
+
+    const { POST } = await import("./route");
+    const response = await POST(
+      makeRequest(
+        {
+          x_access_token: "access-token",
+          x_user_id: "123",
+        },
+        { full: "1" }
+      )
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(payload).toMatchObject({
+      status: "ok",
+      fetched_count: 4,
+      inspected_count: 4,
+      persisted_count: 3,
+      new_count: 3,
+      duplicate_count: 1,
+      failed_count: 0,
+      pages_fetched: 2,
+    });
+    expect(checkpointSupabase.upsertMock).toHaveBeenCalledWith({
+      user_id: "123",
+      newest_tweet_id: "tweet-6",
+      synced_at: expect.any(String),
+    });
   });
 });

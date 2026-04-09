@@ -60,16 +60,54 @@ async function fetchBookmarksCollectionId(
   return legacy.data.id as string;
 }
 
+async function fetchBookmarkLastSyncedAt(
+  supabase: SupabaseClient,
+  ownerUserId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("bookmark_sync_checkpoints")
+    .select("synced_at")
+    .eq("user_id", ownerUserId)
+    .maybeSingle();
+
+  if (error) {
+    if (error.code === "42P01") {
+      return null;
+    }
+    throw error;
+  }
+
+  return typeof data?.synced_at === "string" ? data.synced_at : null;
+}
+
+async function fetchBookmarksTotalCount(
+  supabase: SupabaseClient,
+  collectionId: string
+): Promise<number> {
+  const { count, error } = await supabase
+    .from("collection_tweets")
+    .select("tweet_id", { count: "exact", head: true })
+    .eq("collection_id", collectionId);
+
+  if (error) {
+    throw error;
+  }
+
+  return typeof count === "number" ? count : 0;
+}
+
 async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string | null) {
   const supabase = getServiceSupabase();
   if (!supabase) {
-    return { tweets: [], next_token: null };
+    return { tweets: [], next_token: null, last_synced_at: null, total_count: null };
   }
 
+  const lastSyncedAt = await fetchBookmarkLastSyncedAt(supabase, ownerXUserId);
   const collectionId = await fetchBookmarksCollectionId(supabase, ownerXUserId);
   if (!collectionId) {
-    return { tweets: [], next_token: null };
+    return { tweets: [], next_token: null, last_synced_at: lastSyncedAt, total_count: 0 };
   }
+  const totalCount = await fetchBookmarksTotalCount(supabase, collectionId);
 
   const offset = parseCursor(cursor);
   const end = offset + PAGE_SIZE - 1;
@@ -81,14 +119,14 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
     .range(offset, end);
 
   if (membershipError || !membershipRows?.length) {
-    return { tweets: [], next_token: null };
+    return { tweets: [], next_token: null, last_synced_at: lastSyncedAt, total_count: totalCount };
   }
 
   const orderedIds = membershipRows
     .map((row) => row.tweet_id)
     .filter((tweetId): tweetId is string => Boolean(tweetId));
   if (!orderedIds.length) {
-    return { tweets: [], next_token: null };
+    return { tweets: [], next_token: null, last_synced_at: lastSyncedAt, total_count: totalCount };
   }
 
   const { data: tweetRows, error: tweetsError } = await supabase
@@ -97,7 +135,7 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
     .in("tweet_id", orderedIds);
 
   if (tweetsError || !tweetRows?.length) {
-    return { tweets: [], next_token: null };
+    return { tweets: [], next_token: null, last_synced_at: lastSyncedAt, total_count: totalCount };
   }
 
   const byId = new Map(
@@ -127,6 +165,8 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
   return {
     tweets,
     next_token: membershipRows.length === PAGE_SIZE ? String(offset + PAGE_SIZE) : null,
+    last_synced_at: lastSyncedAt,
+    total_count: totalCount,
   };
 }
 

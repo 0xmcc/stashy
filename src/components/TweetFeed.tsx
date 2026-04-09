@@ -7,6 +7,7 @@ import TweetCard from "./TweetCard";
 import SearchBar from "./SearchBar";
 import XConnectBanner from "./XConnectBanner";
 import { useTweetFeed } from "../hooks/useTweetFeed";
+import { formatRelativeTime } from "../lib/utils";
 
 interface TweetFeedProps {
   cardComponent?: React.ComponentType<{
@@ -27,6 +28,33 @@ interface TweetFeedProps {
   onDeselectAllSemantic?: () => void;
   onSemanticCorpusIdsChange?: (ids: string[]) => void;
   semanticAutoSelectAll?: boolean;
+}
+
+function formatLastSyncedLabel(lastSyncedAt: string | null): string | null {
+  const relative = formatRelativeTime(lastSyncedAt);
+  if (!relative) return null;
+  if (relative === "just now") return "Last synced just now";
+  if (/^\d+[mh]$/.test(relative)) return `Last synced ${relative} ago`;
+  return `Last synced ${relative}`;
+}
+
+function formatLastSyncedTitle(lastSyncedAt: string | null): string | undefined {
+  if (!lastSyncedAt) return undefined;
+
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(lastSyncedAt));
+  } catch {
+    return undefined;
+  }
+}
+
+function formatTotalSyncedLabel(totalSyncedCount: number | null): string | null {
+  if (typeof totalSyncedCount !== "number") return null;
+
+  return `Total synced: ${new Intl.NumberFormat().format(totalSyncedCount)} bookmarks`;
 }
 
 export default function TweetFeed({
@@ -57,9 +85,14 @@ export default function TweetFeed({
   const setSelectedTags = feed.source === "stash" ? feed.setSelectedTags : undefined;
   const availableTags = feed.source === "stash" ? feed.availableTags : [];
   const refreshBookmarks = feed.source === "bookmarks" ? feed.refreshBookmarks : undefined;
+  const lastSyncedAt = feed.source === "bookmarks" ? feed.lastSyncedAt : null;
+  const totalSyncedCount = feed.source === "bookmarks" ? feed.totalSyncedCount : null;
   const bookmarkSyncStatus = feed.source === "bookmarks" ? feed.bookmarkSyncStatus : null;
   const isConnected = feed.source === "bookmarks" ? feed.isConnected : false;
   const isChecking = feed.source === "bookmarks" ? feed.isChecking : false;
+  const lastSyncedLabel = formatLastSyncedLabel(lastSyncedAt);
+  const lastSyncedTitle = formatLastSyncedTitle(lastSyncedAt);
+  const totalSyncedLabel = formatTotalSyncedLabel(totalSyncedCount);
 
   const handleExportJSON = useCallback(() => {
     const json = JSON.stringify(tweets, null, 2);
@@ -179,9 +212,15 @@ export default function TweetFeed({
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              Sync Bookmarks
+              Sync All Bookmarks
             </button>
           </div>
+          {(lastSyncedLabel || totalSyncedLabel) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[rgb(113,118,123)]">
+              {lastSyncedLabel && <p title={lastSyncedTitle}>{lastSyncedLabel}</p>}
+              {totalSyncedLabel && <p>{totalSyncedLabel}</p>}
+            </div>
+          )}
           {bookmarkSyncStatus && (
             <div
               className={`mt-2 rounded-xl border px-3 py-2 text-xs ${bookmarkSyncStatus.state === "error"
@@ -192,15 +231,20 @@ export default function TweetFeed({
                 }`}
             >
               <p className="font-medium">{bookmarkSyncStatus.summary}</p>
-              {(bookmarkSyncStatus.fetchedCount !== undefined ||
-                bookmarkSyncStatus.persistedCount !== undefined ||
-                bookmarkSyncStatus.canonicalUpserted !== undefined) && (
+              {(bookmarkSyncStatus.inspectedCount !== undefined ||
+                bookmarkSyncStatus.newCount !== undefined ||
+                bookmarkSyncStatus.duplicateCount !== undefined ||
+                bookmarkSyncStatus.failedCount !== undefined) && (
                   <p className="mt-1">
-                    fetched={bookmarkSyncStatus.fetchedCount ?? 0} · persisted=
-                    {bookmarkSyncStatus.persistedCount ?? 0} · canonical=
-                    {bookmarkSyncStatus.canonicalUpserted ?? 0}
+                    Checked: {bookmarkSyncStatus.inspectedCount ?? 0} · New:{" "}
+                    {bookmarkSyncStatus.newCount ?? 0} · Repeats:{" "}
+                    {bookmarkSyncStatus.duplicateCount ?? 0} · Failed:{" "}
+                    {bookmarkSyncStatus.failedCount ?? 0}
                   </p>
                 )}
+              {bookmarkSyncStatus.canonicalUpserted !== undefined && (
+                <p className="mt-1">canonical={bookmarkSyncStatus.canonicalUpserted}</p>
+              )}
               {bookmarkSyncStatus.retriedWithoutOptionalFields && (
                 <p className="mt-1">retry_without_optional_fields=true</p>
               )}

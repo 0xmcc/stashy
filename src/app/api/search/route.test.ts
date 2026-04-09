@@ -45,6 +45,8 @@ describe("/api/search", () => {
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.SUPABASE_URL = "https://test.supabase.co";
     process.env.SUPABASE_SERVICE_KEY = "test-service-key";
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SECRET_KEY;
 
     embeddingCreateMock.mockResolvedValue({
       data: [{ embedding: [0.01, 0.02, 0.03] }],
@@ -101,5 +103,28 @@ describe("/api/search", () => {
     expect(embeddingCreateMock).not.toHaveBeenCalled();
     expect(rpcMock).not.toHaveBeenCalled();
     expect(fromMock).toHaveBeenCalledWith("tweets");
+  });
+
+  it("accepts SUPABASE_SECRET_KEY for server-side search access", async () => {
+    delete process.env.SUPABASE_SERVICE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_SECRET_KEY = "sb_secret_prod";
+
+    const { POST } = await import("./route");
+    const response = await POST(makeRequest({ query: "keyword" }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(createClientMock).toHaveBeenCalledWith(
+      "https://test.supabase.co",
+      "sb_secret_prod",
+      expect.objectContaining({
+        auth: expect.objectContaining({
+          autoRefreshToken: false,
+          persistSession: false,
+        }),
+      })
+    );
+    expect(payload.results).toHaveLength(1);
   });
 });

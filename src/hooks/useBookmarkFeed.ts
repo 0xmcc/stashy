@@ -15,7 +15,7 @@ interface BookmarkSyncSuccessPayload {
   bookmarks_collection_id: string;
   retried_without_optional_fields: boolean;
   used_legacy_owner_column: boolean;
-  next_token: string | null;
+  pages_fetched: number;
 }
 
 interface BookmarkSyncErrorPayload {
@@ -32,6 +32,7 @@ export interface BookmarkSyncStatus {
   bookmarksCollectionId?: string;
   retriedWithoutOptionalFields?: boolean;
   usedLegacyOwnerColumn?: boolean;
+  pagesFetched?: number;
   errorDetails?: string;
   updatedAt: string;
 }
@@ -154,13 +155,17 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
         const success = payload as BookmarkSyncSuccessPayload;
         setBookmarkSyncStatus({
           state: "success",
-          summary: `Synced ${success.fetched_count} from X. Persisted ${success.persisted_count} collection entries.`,
+          summary:
+            success.pages_fetched > 1
+              ? `Synced ${success.fetched_count} bookmarks (${success.pages_fetched} pages). Persisted ${success.persisted_count} entries.`
+              : `Synced ${success.fetched_count} from X. Persisted ${success.persisted_count} collection entries.`,
           fetchedCount: success.fetched_count,
           persistedCount: success.persisted_count,
           canonicalUpserted: success.canonical_upserted,
           bookmarksCollectionId: success.bookmarks_collection_id,
           retriedWithoutOptionalFields: success.retried_without_optional_fields,
           usedLegacyOwnerColumn: success.used_legacy_owner_column,
+          pagesFetched: success.pages_fetched,
           updatedAt: new Date().toISOString(),
         });
       }

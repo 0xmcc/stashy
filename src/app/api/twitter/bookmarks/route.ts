@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mapXBookmarksToTweets } from "@/lib/twitter";
 import type { LinkCardData } from "@/lib/supabase";
 import { sortTweetsReverseChronological } from "@/lib/tweetOrder";
 import { dedupeTweetsById } from "@/lib/dedupeTweets";
+import { getServiceSupabase } from "@/lib/serviceSupabase";
+import { ensureTwitterSession, setTwitterSessionCookies } from "@/lib/twitterAuth";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
 
@@ -21,28 +23,6 @@ function deriveLinkCardsFromRawJson(rawJson: unknown): LinkCardData[] {
   } catch {
     return [];
   }
-}
-
-let _serviceSupabase: SupabaseClient | null = null;
-
-function getServiceSupabase(): SupabaseClient | null {
-  if (_serviceSupabase) return _serviceSupabase;
-
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!url || !serviceKey) {
-    return null;
-  }
-
-  _serviceSupabase = createClient(url, serviceKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-
-  return _serviceSupabase;
 }
 
 function parseCursor(cursor: string | null): number {
@@ -152,16 +132,26 @@ async function fetchPersistedBookmarksPage(ownerXUserId: string, cursor: string 
 
 export async function GET(request: NextRequest) {
   const cursor = request.nextUrl.searchParams.get("cursor");
-  const accessTokenCookie = request.cookies.get("x_access_token")?.value;
-  const userId = request.cookies.get("x_user_id")?.value;
-
-  if (!accessTokenCookie || !userId) {
-    return NextResponse.json({ error: "Not connected to X." }, { status: 401 });
-  }
 
   try {
-    const result = await fetchPersistedBookmarksPage(userId, cursor);
-    return NextResponse.json(result, { status: 200 });
+    const session = await ensureTwitterSession(request);
+    if (!session.connected || !session.userId) {
+      return NextResponse.json({ error: "Not connected to X." }, { status: 401 });
+    }
+
+    const result = await fetchPersistedBookmarksPage(session.userId, cursor);
+    const response = NextResponse.json(result, {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    });
+
+    if (session.refreshedToken) {
+      setTwitterSessionCookies(response, session.refreshedToken, session.refreshToken);
+    }
+
+    return response;
   } catch (error) {
     console.error("Bookmarks cache route error:", error);
     return NextResponse.json(

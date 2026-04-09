@@ -7,6 +7,8 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: createClientMock,
 }));
 
+const FUTURE = String(Date.now() + 60_000);
+
 function makeRequest(cookieValues: Record<string, string>, cursor?: string): NextRequest {
   const url = new URL("http://localhost:3000/api/twitter/bookmarks");
   if (cursor) {
@@ -31,6 +33,8 @@ describe("/api/twitter/bookmarks", () => {
     createClientMock.mockReset();
     delete process.env.SUPABASE_URL;
     delete process.env.SUPABASE_SERVICE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SECRET_KEY;
   });
 
   it("returns 401 when user is not connected to X", async () => {
@@ -40,6 +44,175 @@ describe("/api/twitter/bookmarks", () => {
 
     expect(response.status).toBe(401);
     expect(payload.error).toContain("Not connected");
+  });
+
+  it("returns 401 when the access token has no expiry cookie", async () => {
+    process.env.SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "service-role-key";
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    createClientMock.mockReturnValue({
+      from: vi.fn(),
+    });
+
+    const { GET } = await import("./route");
+    const response = await GET(
+      makeRequest({
+        x_access_token: "access-token",
+        x_user_id: "123",
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(payload.error).toContain("Not connected");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the session and returns cached bookmarks when the access cookie has expired away", async () => {
+    process.env.SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "service-role-key";
+    process.env.TWITTER_CLIENT_ID = "client-id";
+    process.env.TWITTER_CLIENT_SECRET = "client-secret";
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: "fresh-access-token",
+        refresh_token: "fresh-refresh-token",
+        expires_in: 7200,
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fromMock = vi.fn((table: string) => {
+      if (table === "collections") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: "bookmarks-col" },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "collection_tweets") {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                range: async () => ({
+                  data: [{ tweet_id: "tweet-1" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "tweets") {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [
+                {
+                  id: 1,
+                  tweet_id: "tweet-1",
+                  tweet_text: "Recovered bookmark",
+                  author_handle: "marko",
+                  author_display_name: "Marko",
+                  author_avatar_url: null,
+                  timestamp: "2026-01-01T00:00:00.000Z",
+                  source_url: "https://x.com/marko/status/1",
+                  media: [],
+                  link_cards: [],
+                  quoted_tweet_id: null,
+                  quoted_tweet: null,
+                  in_reply_to_tweet_id: null,
+                  conversation_id: null,
+                  raw_json: null,
+                  tags: [],
+                  notes: null,
+                  saved_at: null,
+                  created_at: null,
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      }
+
+      return {
+        select: () => ({
+          maybeSingle: async () => ({ data: null, error: null }),
+        }),
+      };
+    });
+
+    createClientMock.mockReturnValue({
+      from: fromMock,
+    });
+
+    const { GET } = await import("./route");
+    const response = await GET(
+      makeRequest({
+        x_refresh_token: "refresh-token",
+        x_user_id: "123",
+        x_expires_at: "0",
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.tweets).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.x.com/2/oauth2/token");
+    expect(response.cookies.get("x_access_token")?.value).toBe("fresh-access-token");
+    expect(response.cookies.get("x_refresh_token")?.value).toBe("fresh-refresh-token");
+    expect(response.cookies.get("x_expires_at")?.value).toBeTruthy();
+  });
+
+  it("returns 401 instead of 500 when token refresh fails", async () => {
+    process.env.SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "service-role-key";
+    process.env.TWITTER_CLIENT_ID = "client-id";
+    process.env.TWITTER_CLIENT_SECRET = "client-secret";
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      text: async () => "invalid refresh token",
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    createClientMock.mockReturnValue({
+      from: vi.fn(),
+    });
+
+    const { GET } = await import("./route");
+    const response = await GET(
+      makeRequest({
+        x_access_token: "expired-access-token",
+        x_refresh_token: "refresh-token",
+        x_user_id: "123",
+        x_expires_at: "0",
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(payload.error).toContain("Not connected");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("returns cached bookmarks without calling X API", async () => {
@@ -129,6 +302,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();
@@ -137,6 +311,113 @@ describe("/api/twitter/bookmarks", () => {
     expect(payload.tweets).toHaveLength(1);
     expect(payload.tweets[0].tweet_id).toBe("tweet-1");
     expect(payload.next_token).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns cached bookmarks when only SUPABASE_SECRET_KEY is configured", async () => {
+    process.env.SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SECRET_KEY = "sb_secret_prod";
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fromMock = vi.fn((table: string) => {
+      if (table === "collections") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: "bookmarks-col" },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "collection_tweets") {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                range: async () => ({
+                  data: [{ tweet_id: "tweet-1" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+
+      if (table === "tweets") {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [
+                {
+                  id: 1,
+                  tweet_id: "tweet-1",
+                  tweet_text: "Recovered bookmark",
+                  author_handle: "marko",
+                  author_display_name: "Marko",
+                  author_avatar_url: null,
+                  timestamp: "2026-01-01T00:00:00.000Z",
+                  source_url: "https://x.com/marko/status/1",
+                  media: [],
+                  link_cards: [],
+                  quoted_tweet_id: null,
+                  quoted_tweet: null,
+                  in_reply_to_tweet_id: null,
+                  conversation_id: null,
+                  raw_json: null,
+                  tags: [],
+                  notes: null,
+                  saved_at: null,
+                  created_at: null,
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      }
+
+      return {
+        select: () => ({
+          maybeSingle: async () => ({ data: null, error: null }),
+        }),
+      };
+    });
+
+    createClientMock.mockReturnValue({
+      from: fromMock,
+    });
+
+    const { GET } = await import("./route");
+    const response = await GET(
+      makeRequest({
+        x_access_token: "access-token",
+        x_user_id: "123",
+        x_expires_at: FUTURE,
+      })
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(createClientMock).toHaveBeenCalledWith(
+      "https://example.supabase.co",
+      "sb_secret_prod",
+      expect.objectContaining({
+        auth: expect.objectContaining({
+          autoRefreshToken: false,
+          persistSession: false,
+        }),
+      })
+    );
+    expect(payload.tweets).toHaveLength(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -248,6 +529,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();
@@ -372,6 +654,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();
@@ -487,6 +770,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();
@@ -601,6 +885,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();
@@ -705,6 +990,7 @@ describe("/api/twitter/bookmarks", () => {
       makeRequest({
         x_access_token: "access-token",
         x_user_id: "123",
+        x_expires_at: FUTURE,
       })
     );
     const payload = await response.json();

@@ -149,7 +149,7 @@ describe("useTweetFeed bookmarks sync", () => {
             bookmarks_collection_id: "col-1",
             retried_without_optional_fields: false,
             used_legacy_owner_column: false,
-            next_token: null,
+            pages_fetched: 1,
           }),
         });
       }
@@ -186,6 +186,59 @@ describe("useTweetFeed bookmarks sync", () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
     expect(String(fetchMock.mock.calls[1][0])).toBe("/api/twitter/bookmarks");
     expect(container.textContent).toContain("Synced 1 from X. Persisted 1 collection entries.");
+
+    helpers.teardown();
+  });
+
+  it("shows page count in the sync summary when the sync spans multiple pages", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/twitter/bookmarks/sync") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            fetched_count: 150,
+            persisted_count: 150,
+            canonical_upserted: 150,
+            bookmarks_collection_id: "col-1",
+            retried_without_optional_fields: false,
+            used_legacy_owner_column: false,
+            pages_fetched: 2,
+          }),
+        });
+      }
+
+      if (url.startsWith("/api/twitter/bookmarks")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ tweets: [], next_token: null }),
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<BookmarksHarness />);
+    });
+
+    fetchMock.mockClear();
+
+    const button = container.querySelector("button");
+    expect(button?.textContent).toBe("Sync");
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(container.textContent).toContain(
+      "Synced 150 bookmarks (2 pages). Persisted 150 entries."
+    );
 
     helpers.teardown();
   });

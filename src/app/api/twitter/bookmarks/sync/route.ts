@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mapXBookmarksToTweets } from "@/lib/twitter";
 import { persistBookmarksForOwnerWithClient } from "@/lib/bookmarkPersistence";
-import type { Tweet } from "@/lib/supabase";
+import { getServiceSupabase } from "@/lib/serviceSupabase";
+import {
+  refreshTwitterAccessToken,
+  setTwitterSessionCookies,
+} from "@/lib/twitterAuth";
 
 export const runtime = "nodejs";
 
@@ -18,26 +21,21 @@ interface BookmarkResponse {
   };
 }
 
-let _serviceSupabase: SupabaseClient | null = null;
-
-function getServiceSupabase(): SupabaseClient | null {
-  if (_serviceSupabase) return _serviceSupabase;
-
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return null;
-
-  _serviceSupabase = createClient(url, serviceKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-
-  return _serviceSupabase;
+class XBookmarksFetchError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "XBookmarksFetchError";
+  }
 }
 
-async function fetchBookmarksFromX(accessToken: string, userId: string): Promise<BookmarkResponse> {
+async function fetchBookmarksFromX(
+  accessToken: string,
+  userId: string,
+  paginationToken?: string
+): Promise<BookmarkResponse> {
   const url = new URL(`https://api.x.com/2/users/${userId}/bookmarks`);
   url.searchParams.set(
     "tweet.fields",
@@ -50,6 +48,9 @@ async function fetchBookmarksFromX(accessToken: string, userId: string): Promise
   url.searchParams.set("user.fields", "name,username,profile_image_url");
   url.searchParams.set("media.fields", "url,preview_image_url,type,width,height");
   url.searchParams.set("max_results", "100");
+  if (paginationToken) {
+    url.searchParams.set("pagination_token", paginationToken);
+  }
 
   const response = await fetch(url.toString(), {
     headers: {
@@ -60,55 +61,144 @@ async function fetchBookmarksFromX(accessToken: string, userId: string): Promise
 
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(`Bookmarks fetch failed: ${details}`);
+    throw new XBookmarksFetchError(`Bookmarks fetch failed: ${details}`, response.status);
   }
 
   return (await response.json()) as BookmarkResponse;
 }
 
-async function persistBookmarks(ownerXUserId: string, tweets: Tweet[]) {
-  if (!tweets.length) {
-    return {
-      canonical_upserted: 0,
-      membership_upserted: 0,
-      bookmarks_collection_id: "",
-      retried_without_optional_fields: false,
-      used_legacy_owner_column: false,
-    };
-  }
-  const supabase = getServiceSupabase();
-  if (!supabase) {
-    throw new Error("Supabase service client is not configured");
-  }
-  return await persistBookmarksForOwnerWithClient(supabase, ownerXUserId, tweets);
-}
-
 export async function POST(request: NextRequest) {
   const accessTokenCookie = request.cookies.get("x_access_token")?.value;
+  const refreshTokenCookie = request.cookies.get("x_refresh_token")?.value;
   const userId = request.cookies.get("x_user_id")?.value;
 
-  if (!accessTokenCookie || !userId) {
+  if ((!accessTokenCookie && !refreshTokenCookie) || !userId) {
     return NextResponse.json({ error: "Not connected to X." }, { status: 401 });
   }
 
   try {
-    const payload = await fetchBookmarksFromX(accessTokenCookie, userId);
-    const tweets = mapXBookmarksToTweets(
-      payload.data as Parameters<typeof mapXBookmarksToTweets>[0],
-      payload.includes as Parameters<typeof mapXBookmarksToTweets>[1]
-    );
-    const persistence = await persistBookmarks(userId, tweets);
+    let accessToken = accessTokenCookie;
+    let refreshedSession: Awaited<ReturnType<typeof refreshTwitterAccessToken>> | null = null;
 
-    return NextResponse.json({
+    if (!accessToken && refreshTokenCookie) {
+      refreshedSession = await refreshTwitterAccessToken(refreshTokenCookie);
+      accessToken = refreshedSession.access_token;
+    }
+
+    const supabase = getServiceSupabase();
+    if (!supabase) {
+      throw new Error("Supabase service client is not configured");
+    }
+
+    const { data: checkpointRow, error: checkpointError } = await supabase
+      .from("bookmark_sync_checkpoints")
+      .select("newest_tweet_id")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (checkpointError) {
+      throw checkpointError;
+    }
+
+    const checkpoint = checkpointRow?.newest_tweet_id ?? null;
+    let paginationToken: string | undefined;
+    let firstTweetId: string | null = null;
+    let pageCount = 0;
+    let fetchedCount = 0;
+    let persistedCount = 0;
+    let canonicalUpserted = 0;
+    let retriedWithoutOptionalFields = false;
+    let usedLegacyOwnerColumn = false;
+    let bookmarksCollectionId = "";
+
+    while (true) {
+      let payload: BookmarkResponse;
+
+      try {
+        payload = await fetchBookmarksFromX(accessToken as string, userId, paginationToken);
+      } catch (error) {
+        if (
+          error instanceof XBookmarksFetchError &&
+          error.status === 401 &&
+          refreshTokenCookie &&
+          !refreshedSession &&
+          !paginationToken
+        ) {
+          refreshedSession = await refreshTwitterAccessToken(refreshTokenCookie);
+          accessToken = refreshedSession.access_token;
+          payload = await fetchBookmarksFromX(accessToken, userId, paginationToken);
+        } else {
+          throw error;
+        }
+      }
+
+      const tweets = mapXBookmarksToTweets(
+        payload.data as Parameters<typeof mapXBookmarksToTweets>[0],
+        payload.includes as Parameters<typeof mapXBookmarksToTweets>[1]
+      );
+
+      if (!tweets.length) {
+        break;
+      }
+
+      if (pageCount === 0) {
+        firstTweetId = tweets[0]?.tweet_id ?? null;
+      }
+
+      const persistence = await persistBookmarksForOwnerWithClient(supabase, userId, tweets);
+
+      fetchedCount += tweets.length;
+      persistedCount += persistence.membership_upserted;
+      canonicalUpserted += persistence.canonical_upserted;
+      pageCount += 1;
+      retriedWithoutOptionalFields =
+        retriedWithoutOptionalFields || persistence.retried_without_optional_fields;
+      usedLegacyOwnerColumn =
+        usedLegacyOwnerColumn || persistence.used_legacy_owner_column;
+      if (persistence.bookmarks_collection_id) {
+        bookmarksCollectionId = persistence.bookmarks_collection_id;
+      }
+
+      if (checkpoint && tweets.some((tweet) => tweet.tweet_id === checkpoint)) {
+        break;
+      }
+
+      if (!payload.meta?.next_token) {
+        break;
+      }
+
+      paginationToken = payload.meta.next_token;
+    }
+
+    if (firstTweetId) {
+      const { error: upsertError } = await supabase.from("bookmark_sync_checkpoints").upsert({
+        user_id: userId,
+        newest_tweet_id: firstTweetId,
+        synced_at: new Date().toISOString(),
+      });
+
+      if (upsertError) {
+        throw upsertError;
+      }
+    }
+
+    const response = NextResponse.json({
       status: "ok",
-      fetched_count: tweets.length,
-      persisted_count: persistence.membership_upserted,
-      canonical_upserted: persistence.canonical_upserted,
-      bookmarks_collection_id: persistence.bookmarks_collection_id,
-      retried_without_optional_fields: persistence.retried_without_optional_fields,
-      used_legacy_owner_column: persistence.used_legacy_owner_column,
-      next_token: payload.meta?.next_token ?? null,
+      fetched_count: fetchedCount,
+      persisted_count: persistedCount,
+      canonical_upserted: canonicalUpserted,
+      bookmarks_collection_id: bookmarksCollectionId,
+      retried_without_optional_fields: retriedWithoutOptionalFields,
+      used_legacy_owner_column: usedLegacyOwnerColumn,
+      pages_fetched: pageCount,
     });
+
+    if (refreshedSession) {
+      setTwitterSessionCookies(response, refreshedSession, refreshTokenCookie);
+    }
+
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    return response;
   } catch (error) {
     console.error("Bookmarks sync route error:", error);
     const details = error instanceof Error ? error.message : "Unknown error";

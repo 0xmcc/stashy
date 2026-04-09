@@ -28,6 +28,10 @@ Set your environment variables:
 ```
 NEXT_PUBLIC_SUPABASE_URL=your-supabase-url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_URL=your-supabase-url
+SUPABASE_SERVICE_KEY=your-service-role-key
+# or use the newer server-only key name instead:
+SUPABASE_SECRET_KEY=your-secret-key
 ```
 
 Open [http://localhost:3000](http://localhost:3000) to see your stash.

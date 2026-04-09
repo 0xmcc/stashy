@@ -49,6 +49,14 @@ function BookmarksHarness() {
     "lastSyncedAt" in feed ? (feed as { lastSyncedAt: string | null }).lastSyncedAt : null;
   const totalSyncedCount =
     "totalSyncedCount" in feed ? (feed as { totalSyncedCount: number | null }).totalSyncedCount : null;
+  const stopReason =
+    "bookmarkSyncStatus" in feed
+      ? (feed as { bookmarkSyncStatus: { stopReason?: string } | null }).bookmarkSyncStatus?.stopReason
+      : null;
+  const pageDiagnostics =
+    "bookmarkSyncStatus" in feed
+      ? (feed as { bookmarkSyncStatus: { pageDiagnostics?: Array<{ page: number; fetchedCount: number; nextToken: string | null }> } | null }).bookmarkSyncStatus?.pageDiagnostics
+      : undefined;
 
   return (
     <div>
@@ -71,6 +79,10 @@ function BookmarksHarness() {
       <p data-testid="status-summary">{bookmarkSyncStatus?.summary || ""}</p>
       <p data-testid="last-synced">{lastSyncedAt || ""}</p>
       <p data-testid="total-synced">{totalSyncedCount ?? ""}</p>
+      <p data-testid="stop-reason">{stopReason || ""}</p>
+      <p data-testid="page-diagnostics">
+        {pageDiagnostics?.map((entry) => `${entry.page}:${entry.fetchedCount}:${entry.nextToken ?? "null"}`).join("|") || ""}
+      </p>
     </div>
   );
 }
@@ -363,6 +375,87 @@ describe("useTweetFeed bookmarks sync", () => {
 
     expect(container.textContent).toContain(
       "Checked 150 bookmarks from X across 2 pages. Added 25 new, skipped 125 repeats, failed 0."
+    );
+
+    helpers.teardown();
+  });
+
+  it("captures pagination diagnostics from a sync response", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/twitter/bookmarks/sync?full=1") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            fetched_count: 3,
+            inspected_count: 3,
+            persisted_count: 0,
+            new_count: 0,
+            duplicate_count: 3,
+            failed_count: 0,
+            canonical_upserted: 3,
+            bookmarks_collection_id: "col-1",
+            retried_without_optional_fields: false,
+            used_legacy_owner_column: false,
+            pages_fetched: 2,
+            stop_reason: "no_next_token",
+            page_diagnostics: [
+              {
+                page: 1,
+                requested_pagination_token: null,
+                next_token: "page-2",
+                fetched_count: 2,
+                first_tweet_id: "tweet-3",
+                last_tweet_id: "tweet-2",
+              },
+              {
+                page: 2,
+                requested_pagination_token: "page-2",
+                next_token: null,
+                fetched_count: 1,
+                first_tweet_id: "tweet-1",
+                last_tweet_id: "tweet-1",
+              },
+            ],
+          }),
+        });
+      }
+
+      if (url.startsWith("/api/twitter/bookmarks")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ tweets: [], next_token: null }),
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<BookmarksHarness />);
+    });
+
+    fetchMock.mockClear();
+
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Full Sync"
+    );
+    expect(button).not.toBeUndefined();
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(container.querySelector('[data-testid="stop-reason"]')?.textContent).toBe(
+      "no_next_token"
+    );
+    expect(container.querySelector('[data-testid="page-diagnostics"]')?.textContent).toBe(
+      "1:2:page-2|2:1:null"
     );
 
     helpers.teardown();

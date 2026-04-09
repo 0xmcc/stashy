@@ -72,6 +72,22 @@ function formatHistoricalImportNote(
   return `X returned ${new Intl.NumberFormat().format(inspectedCount)} current bookmarks on this sync, while Stashy still has ${new Intl.NumberFormat().format(totalSyncedCount)} historically imported bookmarks.`;
 }
 
+function formatStopReason(stopReason: string | undefined): string | null {
+  if (!stopReason) return null;
+
+  if (stopReason === "checkpoint_reached") {
+    return "sync_stop_reason=checkpoint_reached";
+  }
+  if (stopReason === "no_next_token") {
+    return "sync_stop_reason=no_next_token";
+  }
+  if (stopReason === "empty_page") {
+    return "sync_stop_reason=empty_page";
+  }
+
+  return `sync_stop_reason=${stopReason}`;
+}
+
 export default function TweetFeed({
   cardComponent,
   dataSource = "stash",
@@ -114,6 +130,7 @@ export default function TweetFeed({
     bookmarkSyncStatus?.inspectedCount,
     totalSyncedCount
   );
+  const stopReasonLabel = formatStopReason(bookmarkSyncStatus?.stopReason);
 
   const handleExportJSON = useCallback(() => {
     const json = JSON.stringify(tweets, null, 2);
@@ -277,6 +294,7 @@ export default function TweetFeed({
                   </p>
                 )}
               {historicalImportNote && <p className="mt-1">{historicalImportNote}</p>}
+              {stopReasonLabel && <p className="mt-1">{stopReasonLabel}</p>}
               {bookmarkSyncStatus.canonicalUpserted !== undefined && (
                 <p className="mt-1">canonical={bookmarkSyncStatus.canonicalUpserted}</p>
               )}
@@ -289,6 +307,11 @@ export default function TweetFeed({
               {bookmarkSyncStatus.bookmarksCollectionId && (
                 <p className="mt-1">collection_id={bookmarkSyncStatus.bookmarksCollectionId}</p>
               )}
+              {bookmarkSyncStatus.pageDiagnostics?.map((entry) => (
+                <p key={`page-diagnostic-${entry.page}`} className="mt-1 break-words">
+                  page_{entry.page}=count:{entry.fetchedCount} first:{entry.firstTweetId ?? "null"} last:{entry.lastTweetId ?? "null"} requested_token:{entry.requestedPaginationToken ?? "null"} next_token:{entry.nextToken ?? "null"}
+                </p>
+              ))}
               {bookmarkSyncStatus.errorDetails && (
                 <p className="mt-1 break-words">details={bookmarkSyncStatus.errorDetails}</p>
               )}

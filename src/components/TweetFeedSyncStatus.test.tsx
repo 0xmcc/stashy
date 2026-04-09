@@ -57,6 +57,17 @@ vi.mock("../hooks/useTweetFeed", () => ({
       canonicalUpserted: 5,
       bookmarksCollectionId: "col-123",
       retriedWithoutOptionalFields: true,
+      stopReason: "no_next_token",
+      pageDiagnostics: [
+        {
+          page: 1,
+          requestedPaginationToken: null,
+          nextToken: null,
+          fetchedCount: 5,
+          firstTweetId: "tweet-5",
+          lastTweetId: "tweet-1",
+        },
+      ],
       updatedAt: "2026-02-27T10:00:00.000Z",
     },
     isChecking: false,
@@ -97,6 +108,10 @@ describe("TweetFeed bookmark sync status", () => {
     expect(container.textContent).toContain("Failed: 0");
     expect(container.textContent).toContain("retry_without_optional_fields=true");
     expect(container.textContent).toContain("collection_id=col-123");
+    expect(container.textContent).toContain("sync_stop_reason=no_next_token");
+    expect(container.textContent).toContain(
+      "page_1=count:5 first:tweet-5 last:tweet-1 requested_token:null next_token:null"
+    );
     expect(container.textContent).toContain("Last synced 1h ago");
     expect(container.textContent).toContain("Total synced: 42 bookmarks");
     expect(container.textContent).toContain("Sync Bookmarks");

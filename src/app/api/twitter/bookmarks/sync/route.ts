@@ -21,6 +21,20 @@ interface BookmarkResponse {
   };
 }
 
+interface BookmarkPageDiagnostic {
+  page: number;
+  requested_pagination_token: string | null;
+  next_token: string | null;
+  fetched_count: number;
+  first_tweet_id: string | null;
+  last_tweet_id: string | null;
+}
+
+type BookmarkSyncStopReason =
+  | "checkpoint_reached"
+  | "no_next_token"
+  | "empty_page";
+
 class XBookmarksFetchError extends Error {
   constructor(
     message: string,
@@ -43,7 +57,7 @@ async function fetchBookmarksFromX(
   );
   url.searchParams.set(
     "expansions",
-    "author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id"
+    "author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id,referenced_tweets.id.attachments.media_keys"
   );
   url.searchParams.set("user.fields", "name,username,profile_image_url");
   url.searchParams.set("media.fields", "url,preview_image_url,type,width,height");
@@ -116,9 +130,12 @@ export async function POST(request: NextRequest) {
     let retriedWithoutOptionalFields = false;
     let usedLegacyOwnerColumn = false;
     let bookmarksCollectionId = "";
+    const pageDiagnostics: BookmarkPageDiagnostic[] = [];
+    let stopReason: BookmarkSyncStopReason = "empty_page";
 
     while (true) {
       let payload: BookmarkResponse;
+      const requestedPaginationToken = paginationToken ?? null;
 
       try {
         payload = await fetchBookmarksFromX(accessToken as string, userId, paginationToken);
@@ -144,8 +161,18 @@ export async function POST(request: NextRequest) {
       );
 
       if (!tweets.length) {
+        stopReason = "empty_page";
         break;
       }
+
+      pageDiagnostics.push({
+        page: pageCount + 1,
+        requested_pagination_token: requestedPaginationToken,
+        next_token: payload.meta?.next_token ?? null,
+        fetched_count: tweets.length,
+        first_tweet_id: tweets[0]?.tweet_id ?? null,
+        last_tweet_id: tweets[tweets.length - 1]?.tweet_id ?? null,
+      });
 
       if (pageCount === 0) {
         firstTweetId = tweets[0]?.tweet_id ?? null;
@@ -170,10 +197,12 @@ export async function POST(request: NextRequest) {
       }
 
       if (checkpoint && tweets.some((tweet) => tweet.tweet_id === checkpoint)) {
+        stopReason = "checkpoint_reached";
         break;
       }
 
       if (!payload.meta?.next_token) {
+        stopReason = "no_next_token";
         break;
       }
 
@@ -205,6 +234,8 @@ export async function POST(request: NextRequest) {
       retried_without_optional_fields: retriedWithoutOptionalFields,
       used_legacy_owner_column: usedLegacyOwnerColumn,
       pages_fetched: pageCount,
+      stop_reason: stopReason,
+      page_diagnostics: pageDiagnostics,
     });
 
     if (refreshedSession) {

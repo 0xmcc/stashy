@@ -22,6 +22,15 @@ interface BookmarkSyncSuccessPayload {
   retried_without_optional_fields: boolean;
   used_legacy_owner_column: boolean;
   pages_fetched: number;
+  stop_reason?: "checkpoint_reached" | "no_next_token" | "empty_page";
+  page_diagnostics?: Array<{
+    page: number;
+    requested_pagination_token: string | null;
+    next_token: string | null;
+    fetched_count: number;
+    first_tweet_id: string | null;
+    last_tweet_id: string | null;
+  }>;
 }
 
 interface BookmarkSyncErrorPayload {
@@ -41,6 +50,15 @@ export interface BookmarkSyncStatus {
   retriedWithoutOptionalFields?: boolean;
   usedLegacyOwnerColumn?: boolean;
   pagesFetched?: number;
+  stopReason?: "checkpoint_reached" | "no_next_token" | "empty_page";
+  pageDiagnostics?: Array<{
+    page: number;
+    requestedPaginationToken: string | null;
+    nextToken: string | null;
+    fetchedCount: number;
+    firstTweetId: string | null;
+    lastTweetId: string | null;
+  }>;
   errorDetails?: string;
   updatedAt: string;
 }
@@ -196,6 +214,15 @@ export function useBookmarkFeed(): UseBookmarkFeedReturn {
           retriedWithoutOptionalFields: success.retried_without_optional_fields,
           usedLegacyOwnerColumn: success.used_legacy_owner_column,
           pagesFetched: success.pages_fetched,
+          stopReason: success.stop_reason,
+          pageDiagnostics: success.page_diagnostics?.map((entry) => ({
+            page: entry.page,
+            requestedPaginationToken: entry.requested_pagination_token,
+            nextToken: entry.next_token,
+            fetchedCount: entry.fetched_count,
+            firstTweetId: entry.first_tweet_id,
+            lastTweetId: entry.last_tweet_id,
+          })),
           updatedAt: new Date().toISOString(),
         });
       }

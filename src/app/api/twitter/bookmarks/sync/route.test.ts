@@ -144,6 +144,42 @@ describe("/api/twitter/bookmarks/sync", () => {
     expect(payload.error).toContain("Not connected");
   });
 
+  it("requests quoted tweet media expansions from X so quote images can be mapped", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => makeXPage(["tweet-3"]),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    mapXBookmarksToTweetsMock.mockReturnValueOnce([makeMappedTweet("tweet-3")]);
+    persistBookmarksForOwnerWithClientMock.mockResolvedValueOnce({
+      canonical_upserted: 1,
+      membership_upserted: 1,
+      membership_inserted: 1,
+      membership_duplicates: 0,
+      bookmarks_collection_id: "col-1",
+      retried_without_optional_fields: false,
+      used_legacy_owner_column: false,
+    });
+
+    const checkpointSupabase = createCheckpointSupabaseMock();
+    createClientMock.mockReturnValue(checkpointSupabase.supabase);
+
+    const { POST } = await import("./route");
+    const response = await POST(
+      makeRequest({
+        x_access_token: "access-token",
+        x_user_id: "123",
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const requestUrl = String(fetchMock.mock.calls[0]?.[0] ?? "");
+    expect(requestUrl).toContain("expansions=");
+    expect(requestUrl).toContain("referenced_tweets.id.attachments.media_keys");
+  });
+
   it("paginates all pages when no checkpoint exists and stores the first tweet as the new checkpoint", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
@@ -233,7 +269,26 @@ describe("/api/twitter/bookmarks/sync", () => {
       retried_without_optional_fields: false,
       used_legacy_owner_column: false,
       pages_fetched: 2,
+      stop_reason: "no_next_token",
     });
+    expect(payload.page_diagnostics).toEqual([
+      {
+        page: 1,
+        requested_pagination_token: null,
+        next_token: "page-2",
+        fetched_count: 2,
+        first_tweet_id: "tweet-3",
+        last_tweet_id: "tweet-2",
+      },
+      {
+        page: 2,
+        requested_pagination_token: "page-2",
+        next_token: null,
+        fetched_count: 1,
+        first_tweet_id: "tweet-1",
+        last_tweet_id: "tweet-1",
+      },
+    ]);
     expect(checkpointSupabase.maybeSingleMock).toHaveBeenCalledTimes(1);
     expect(checkpointSupabase.upsertMock).toHaveBeenCalledWith({
       user_id: "123",
@@ -283,6 +338,7 @@ describe("/api/twitter/bookmarks/sync", () => {
     expect(persistBookmarksForOwnerWithClientMock).toHaveBeenCalledTimes(1);
     expect(payload.pages_fetched).toBe(1);
     expect(payload.fetched_count).toBe(3);
+    expect(payload.stop_reason).toBe("checkpoint_reached");
     expect(checkpointSupabase.upsertMock).toHaveBeenCalledWith({
       user_id: "123",
       newest_tweet_id: "tweet-5",
